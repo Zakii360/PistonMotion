@@ -47,3 +47,34 @@ jobs:
         with:
           generate_release_notes: true
           files: dist/*.mcpack
+
+  native-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure native x64 build
+        run: cmake -S native -B build/native -A x64
+
+      - name: Build native module and core tests
+        run: cmake --build build/native --config Release --parallel
+
+      - name: Run native core tests
+        run: ctest --test-dir build/native -C Release --output-on-failure
+
+      - name: Package LeviLauncher native module
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item native/package/manifest.json build/native/package/manifest.json -Force
+          Compress-Archive -Path build/native/package/* -DestinationPath dist/PistonMotion-native-0.1.0.zip -Force
+          Move-Item dist/PistonMotion-native-0.1.0.zip dist/PistonMotion-native-0.1.0.mcmod -Force
+
+      - name: Upload native module artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PistonMotion-native-0.1.0
+          path: dist/*.mcmod
+          if-no-files-found: error
+          retention-days: 30

@@ -1,43 +1,39 @@
 # PistonMotion
 
-PistonMotion is a Minecraft Bedrock piston-rendering project. The repository currently provides an installable **piston event probe** and a GitHub Actions build for its `.mcpack`. It does **not** yet smooth vanilla piston movement.
+PistonMotion is a Minecraft Bedrock piston-rendering project. It keeps vanilla pistons and vanilla pushed blocks as the target. The repository contains two separate deliverables: a world-installable event probe and a Windows native-mod bootstrap.
 
-## What is and is not possible
+## Current status
 
-A normal Behavior Pack or Resource Pack cannot take control of the vanilla moving-block renderer, hide its native moving-block meshes, or change the client's per-frame piston interpolation. The stable Script API event `world.afterEvents.pistonActivate` fires when a piston expands or retracts, but it is an after-event, not a render hook. Resource Pack animation controllers animate authored entities and custom content; they do not replace the native renderer for arbitrary vanilla blocks.
+- **Behavior Pack Event Probe:** installable `.mcpack` that observes `world.afterEvents.pistonActivate` and logs piston activation details. It does not change visuals.
+- **Native bootstrap:** Windows x64 `preload-native` DLL for LeviLauncher, with the fractional interpolation and push-handover core. It has no LeviLamina dependency.
+- **Vanilla renderer integration:** not implemented yet. The native bootstrap does not currently hook or replace the moving-block render path, so it does not make pistons look smoother yet.
 
-That means a world-installable `.mcpack` cannot deliver the requested OptiPiston-style effect for ordinary vanilla pistons. The diagnostic pack is the useful pack-side piece, not the finished animation.
+The target effect is to animate the actual vanilla piston arm and the actual vanilla moving blocks at render-frame precision while leaving block state and redstone timing native. Custom pistons, armor stands, falling-block proxies, and replacement block entities are not the target.
 
-### A no-LeviLamina route does exist for Windows
+## Why a pack alone cannot do it
 
-LeviLauncher has its own native DLL loader. Its `preload-native` mod type loads a Windows x64 DLL into the Bedrock process before gameplay. That loader is separate from LeviLamina, so a standalone DLL can be loaded without installing LeviLamina. However, this is only a loading mechanism. It does not supply rendering hooks or make an existing LeviLamina mod compatible automatically.
+The stable Script API exposes piston activation after it occurs. It does not expose the native moving-block renderer or a way to override per-frame interpolation of arbitrary vanilla blocks. Resource Pack animation controllers animate authored entity models; they do not replace the vanilla renderer for moving blocks.
 
-OptiPiston is a working reference for the actual effect, but its current release targets Bedrock/LeviLamina 26.10 through 26.60. Its build configuration has no 26.70 adapter, and its native implementation depends on LeviLamina APIs. Simply changing its manifest to `preload-native` will not work. A separate native port is required for the current 26.70 client.
-
-See [the native port assessment](docs/native-port-assessment.md) for the research and [the implementation plan](docs/native-port-plan.md) for the next engineering steps.
-
-## What the current pack does
-
-- Subscribes to `world.afterEvents.pistonActivate`.
-- Reads `event.piston` and `event.isExpanding`.
-- Reads `getAttachedBlocks()` and `getAttachedBlocksLocations()`.
-- Logs piston location, facing direction, dimension, tick, and attached-block details to the content log.
-- Targets stable `@minecraft/server` `2.12.0`, with minimum engine version `1.26.70`.
-
-It intentionally does not spawn armor stands, falling blocks, or duplicate block proxies. Those cannot faithfully reproduce arbitrary vanilla block states and would risk visual duplicates or world-state problems.
+A real vanilla-renderer solution therefore needs native code in the Windows Bedrock client. LeviLauncher's `preload-native` loader can load a standalone DLL without LeviLamina. This is a loader path, not a rendering API; the game-specific render adapter still has to be implemented and validated.
 
 ## Install the diagnostic pack
 
-1. Download the `.mcpack` artifact from the latest successful GitHub Actions run or from a GitHub Release.
-2. Open the file with Minecraft Bedrock.
+1. Download the `.mcpack` artifact from the latest successful GitHub Actions run.
+2. Open it with Minecraft Bedrock.
 3. Activate **PistonMotion Event Probe** in a world's Behavior Packs.
-4. Activate and retract a piston, then inspect the Minecraft content log for `[PistonMotion]` entries.
+4. Activate or retract a piston and inspect the Minecraft content log for `[PistonMotion]` entries.
 
-No Resource Pack or Beta APIs experiment is required. This pack observes piston events. It does not modify visuals, redstone timing, or world state.
+This is diagnostic only. It does not smooth the piston.
 
-## Build locally
+## Native module
 
-Requirements: Node.js 22+. On Linux/macOS, the `zip` command is required; on Windows, the script uses PowerShell's built-in `Compress-Archive`.
+See [native/README.md](native/README.md) for the standalone DLL bootstrap, build instructions, and LeviLauncher import steps. The Actions workflow creates `PistonMotion-native-0.1.0.mcmod`; importing it currently verifies the loader path and writes a version log, but does not modify piston rendering yet.
+
+The implementation research is in [the native feasibility assessment](docs/native-port-assessment.md) and [the implementation plan](docs/native-port-plan.md).
+
+## Build the Behavior Pack locally
+
+Requirements: Node.js 22+. On Linux/macOS, the `zip` command is required; on Windows, the packager uses PowerShell's built-in `Compress-Archive`.
 
 ```bash
 npm test
@@ -45,22 +41,13 @@ node --check behavior_pack/scripts/main.js
 npm run package
 ```
 
-The output is written to `dist/PistonMotion-0.1.0.mcpack`.
-
-## Build with GitHub Actions
-
-The workflow runs on pushes to `master` or `main`, pull requests, manual dispatch, and version tags matching `v*.*.*`. The default branch is `master`.
-
-- Every successful build uploads one `.mcpack` artifact.
-- Pushing a tag such as `v0.1.0` also creates a GitHub Release with the `.mcpack` attached.
-
 ## References
 
-- [Microsoft: piston activation after-event](https://learn.microsoft.com/en-us/minecraft/creator/scriptapi/minecraft/server/worldafterevents?view=minecraft-bedrock-stable)
-- [Microsoft: animation controllers](https://learn.microsoft.com/en-us/minecraft/creator/documents/animationsvscontrollers?view=minecraft-bedrock-stable)
-- [LeviLauncher: how mods are loaded](https://levimc.org/LeviLauncher/concepts/mod-loading)
-- [OptiPiston source repository](https://github.com/wo55555/OptiPiston)
+- [Microsoft: WorldAfterEvents](https://learn.microsoft.com/en-us/minecraft/creator/scriptapi/minecraft/server/worldafterevents?view=minecraft-bedrock-stable)
+- [Microsoft: Animations vs. Animation Controllers](https://learn.microsoft.com/en-us/minecraft/creator/documents/animationsvscontrollers?view=minecraft-bedrock-stable)
+- [LeviLauncher: How Mods Are Loaded](https://levimc.org/LeviLauncher/concepts/mod-loading)
+- [OptiPiston reference implementation](https://github.com/wo55555/OptiPiston)
 
-## License
+## Licensing
 
-The Behavior Pack diagnostic and packaging scripts in this repository are MIT-licensed. No OptiPiston source code is included. Any future implementation derived from OptiPiston must comply with its AGPL-3.0 license and provide the corresponding source code.
+The Behavior Pack probe and its packaging scripts are MIT-licensed. The native module and the copied timeline core are AGPL-3.0 because the core is derived from OptiPiston v0.5.0. See [native/AGPL-3.0.txt](native/AGPL-3.0.txt).
