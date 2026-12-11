@@ -1,0 +1,10 @@
+{
+  "name": "pistonmotion-bedrock-pack",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/validate-pack.mjs",
+    "package": "node scripts/package-pack.mjs"
+  }
+}
