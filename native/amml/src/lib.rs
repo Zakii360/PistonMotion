@@ -7,7 +7,7 @@ use std::{
     ptr,
     sync::{
         LazyLock, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Instant,
 };
@@ -18,13 +18,13 @@ const MOD_ID: &str = "@zakii360/pistonmotion";
 
 // Bedrock 26.70.1 class layout, derived from the public BlockActor,
 // VanillaBlockActor and PistonBlockActor declarations.
-const BLOCK_ACTOR_POSITION_OFFSET: usize = 0x08;
 const PISTON_PROGRESS_OFFSET: usize = 0xFC;
 const PISTON_LAST_PROGRESS_OFFSET: usize = 0x100;
 
 // BaseActorRenderContext on 26.70.1:
 // mImpl is at +0xA8; Impl::mCameraTargetPosition is at +0x20.
-const RENDER_CONTEXT_IMPL_OFFSET: usize = 0xA8;
+static BLOCK_ACTOR_POSITION_OFFSET: AtomicUsize = AtomicUsize::new(0);
+static RENDER_CONTEXT_IMPL_OFFSET: AtomicUsize = AtomicUsize::new(0);
 const RENDER_IMPL_CAMERA_TARGET_OFFSET: usize = 0x20;
 
 const BLOCK_ACTOR_TYPE_PISTON_ARM: u8 = 18;
@@ -199,9 +199,13 @@ unsafe fn camera_target_position(render_context: usize) -> Option<Vec3> {
         return None;
     }
 
+    let impl_offset = RENDER_CONTEXT_IMPL_OFFSET.load(Ordering::Relaxed);
+    if impl_offset == 0 {
+        return None;
+    }
     let impl_pointer = unsafe {
         ptr::read_unaligned(
-            (render_context + RENDER_CONTEXT_IMPL_OFFSET) as *const usize
+            (render_context + impl_offset) as *const usize
         )
     };
     if impl_pointer == 0 {
@@ -374,9 +378,18 @@ amml_detour!(pub mod block_actor_render(
             && (-0.05..=1.05).contains(&current)
             && (-0.05..=1.05).contains(&last)
         {
+            let position_offset = BLOCK_ACTOR_POSITION_OFFSET.load(Ordering::Relaxed);
+            if position_offset == 0 {
+                original(
+                    dispatcher, render_context, render_source, render_component, block,
+                    render_position, world_position, render_alpha_layer, forced_material,
+                    forced_texture, breaking_amount, render_metadata
+                );
+                return;
+            }
             let piston_cell = unsafe {
                 ptr::read_unaligned(
-                    (actor + BLOCK_ACTOR_POSITION_OFFSET) as *const [i32; 3]
+                    (actor + position_offset) as *const [i32; 3]
                 )
             };
             let smooth = smooth_arm_progress(piston_cell, frame, last, current);
@@ -409,6 +422,15 @@ impl AmmlMod for PistonMotionMod {
     fn enable(api: &Api) -> Result<(), SdkError> {
         let frame_target = api.resolve("LevelRenderer.renderLevel")?;
         let dispatcher_target = api.resolve("BlockActorRenderDispatcher.render")?;
+        let render_context_impl = api.resolve("BaseActorRenderContext.mImpl")? as usize;
+        let block_actor_position = api.resolve("BlockActor.mPosition")? as usize;
+        if render_context_impl == 0 || render_context_impl > 0x1000
+            || block_actor_position == 0 || block_actor_position > 0x1000
+        {
+            return Err(SdkError::Mod("AMML returned an invalid Bedrock field offset".to_string()));
+        }
+        RENDER_CONTEXT_IMPL_OFFSET.store(render_context_impl, Ordering::Release);
+        BLOCK_ACTOR_POSITION_OFFSET.store(block_actor_position, Ordering::Release);
 
         let mut installed = Vec::with_capacity(2);
 
@@ -443,6 +465,7 @@ impl AmmlMod for PistonMotionMod {
 
         let logger = Logger::new(api, MOD_ID);
         logger.info("PistonMotion renderer hooks installed.");
+        logger.info(&format!("Resolved Bedrock layout offsets: BaseActorRenderContext::mImpl={render_context_impl:#x}, BlockActor::mPosition={block_actor_position:#x}, PistonBlockActor progress={PISTON_PROGRESS_OFFSET:#x}/{PISTON_LAST_PROGRESS_OFFSET:#x}."));
         logger.info("Vanilla piston arms and vanilla moving blocks are being rendered with a time-based visual filter.");
         Ok(())
     }
