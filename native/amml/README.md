@@ -1,6 +1,6 @@
 # PistonMotion for AMML
 
-This is the native renderer mod for Minecraft Bedrock Windows x64. It keeps actual vanilla piston arms, actual vanilla `MovingBlockActor` instances, vanilla block state, and native redstone timing. It does not replace pistons with custom blocks or entities.
+This is the Windows x64 native renderer mod for Minecraft Bedrock 26.70.1. It targets actual vanilla piston arms and actual vanilla `MovingBlockActor` instances. It does not replace pistons with custom blocks, armor stands, falling-block proxies, or duplicate models.
 
 ## Compatibility
 
@@ -9,26 +9,36 @@ This is the native renderer mod for Minecraft Bedrock Windows x64. It keeps actu
 - Windows x64
 - No LeviLamina dependency
 
-## What it changes
+## What it does
 
-- Hooks the vanilla `BlockActorRenderDispatcher.render` path.
-- For `MovingBlockActor` (BlockActorType 19), applies a time-based filter to the world-space render position, then converts it back to the current camera-relative position. Camera motion is not filtered.
-- For `PistonBlockActor` (BlockActorType 18), temporarily filters the vanilla `mProgress` / `mLastProgress` values while the native piston-arm renderer runs, and restores the game's original values immediately afterward.
-- Uses the native block actor and renderer. It does not spawn proxies or alter block placement, collision, piston state, or redstone simulation.
+- Hooks `LevelRenderer.renderLevel` to identify render frames.
+- Hooks the vanilla `BlockActorRenderDispatcher.render` overload that receives a camera-relative `renderPos` and world `BlockPos`.
+- For `MovingBlockActor` (type 19), smooths the camera-relative draw position in world space, then converts it back using the current camera target. It tracks by world cell so a block-actor pointer rebuild does not immediately reset its visual position.
+- For `PistonBlockActor` / piston arms (type 18), temporarily filters native `mProgress` and `mLastProgress` values while the native arm renderer executes, then restores the original values immediately afterward. It tracks by piston block position.
+- Resolves `BaseActorRenderContext::mImpl` and `BlockActor::mPosition` through AMML's build data. The piston progress fields are based on the Bedrock 26.70.1 class layout and checked at runtime before modification.
+- Uses elapsed render time, not fixed game ticks, so the filter behaves consistently across frame rates.
 
-The filter uses render-frame elapsed time rather than a fixed number of game ticks. Its time constants are at the top of `src/lib.rs`.
+The renderer is still the game's own renderer and the moving blocks are still the game's own actors. Block state, collision, redstone simulation, network traffic, and piston timing are not modified.
 
 ## Install
 
-1. Install the [AMML launcher](https://github.com/Alaydriem/amml/releases/latest) and create or select a Minecraft Bedrock 26.70.1 instance.
-2. Close Minecraft.
-3. Download the `PistonMotion-AMML-26.70.1` artifact from the latest successful GitHub Actions run and extract it.
-4. Copy the `@zakii360` folder into `<instance>\\mods\\amml\\` so the final path is `<instance>\\mods\\amml\\@zakii360\\pistonmotion\\`.
-5. Launch that AMML instance and enable PistonMotion in the AMML mod manager if it is not enabled automatically.
+1. Install the [AMML launcher](https://github.com/Alaydriem/amml/releases/latest).
+2. Create or select a Windows Bedrock 26.70.1 instance.
+3. Close Minecraft.
+4. Download the `PistonMotion-AMML-26.70.1` artifact from the [latest successful workflow run](https://github.com/Zakii360/PistonMotion/actions).
+5. Extract the archive and copy the `@zakii360` folder into `<instance>\\mods\\amml\\`. The final path should be `<instance>\\mods\\amml\\@zakii360\\pistonmotion\\`.
+6. Launch that AMML instance and enable PistonMotion in the mod manager.
 
-## Log
+## Check the log
 
-The AMML mod log should report `PistonMotion renderer hooks installed.` If an entry cannot be resolved for the running game build, the mod refuses to enable rather than using a hard-coded address.
+The AMML mod log should report:
+
+- `PistonMotion renderer hooks installed.`
+- `LevelRenderer.renderLevel detour is active.`
+- `Vanilla MovingBlockActor reached; position smoothing is active.` when a piston moves a block.
+- `Vanilla PistonBlockActor reached; arm progress smoothing is active.` when a piston arm renders.
+
+The actor messages are emitted once each. Their presence confirms the corresponding render paths were reached, not that the visual result has passed final QA.
 
 ## Build
 
@@ -36,11 +46,13 @@ Requires Rust 1.98+ and the MSVC x64 toolchain:
 
 ```powershell
 cargo test --manifest-path native/amml/Cargo.toml
-cargo build --release --manifest-path native/amml/Cargo.toml
+cargo build --release --target x86_64-pc-windows-msvc --manifest-path native/amml/Cargo.toml
 ```
 
-The DLL is written under `target/release/zakii360_pistonmotion.dll` when building in the crate directory.
+## Validation status
 
-## Important testing note
+GitHub Actions has successfully run the unit tests, built the Windows x64 DLL, and packaged the AMML mod. The visual integration has not yet been verified in a live Minecraft client. Test it in a disposable world before using an important world, especially sticky pulls, chain pushes, and rapid reversals. If the game version or layout does not match, the mod should fail to enable or skip modifying values rather than apply a guessed address.
 
-This is the first live-render integration, not yet a user-tested release. The offsets used for `BaseActorRenderContext::mImpl`, `PistonBlockActor::mProgress`, and `PistonBlockActor::mLastProgress` are derived from the 26.70.1 class layouts. Verify visual behavior and crash stability in a disposable world before using it in important worlds. The hook fails closed when the progress bytes are outside the expected 0-to-1 range.
+## Licensing
+
+The native module is AGPL-3.0. Its timeline logic is derived from OptiPiston v0.5.0 and remains AGPL-3.0. See [`../AGPL-3.0.txt`](../AGPL-3.0.txt).
