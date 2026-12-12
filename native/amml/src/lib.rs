@@ -18,6 +18,7 @@ const MOD_ID: &str = "@zakii360/pistonmotion";
 
 // Bedrock 26.70.1 class layout, derived from the public BlockActor,
 // VanillaBlockActor and PistonBlockActor declarations.
+const BLOCK_ACTOR_POSITION_OFFSET: usize = 0x08;
 const PISTON_PROGRESS_OFFSET: usize = 0xFC;
 const PISTON_LAST_PROGRESS_OFFSET: usize = 0x100;
 
@@ -32,7 +33,7 @@ const BLOCK_ACTOR_TYPE_MOVING_BLOCK: u8 = 19;
 // Smaller values follow the target more closely. These are visual time constants,
 // not game ticks, so the filter behaves consistently at different frame rates.
 const POSITION_TIME_CONSTANT_SECONDS: f32 = 0.022;
-const ARM_TIME_CONSTANT_SECONDS: f32 = 0.030;
+const ARM_TIME_CONSTANT_SECONDS: f32 = 0.022;
 
 static FRAME_ID: AtomicU64 = AtomicU64::new(0);
 static LAST_PRUNE_FRAME: AtomicU64 = AtomicU64::new(0);
@@ -40,7 +41,7 @@ static LAST_PRUNE_FRAME: AtomicU64 = AtomicU64::new(0);
 static HOOKS: Mutex<Vec<HookHandle>> = Mutex::new(Vec::new());
 static POSITION_TRACKS: LazyLock<Mutex<HashMap<[i32; 3], VecTrack>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-static ARM_TRACKS: LazyLock<Mutex<HashMap<usize, FloatTrack>>> =
+static ARM_TRACKS: LazyLock<Mutex<HashMap<[i32; 3], FloatTrack>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[repr(C)]
@@ -125,11 +126,11 @@ fn smooth_world_position(cell: [i32; 3], frame: u64, target: Vec3) -> Vec3 {
     track.value
 }
 
-fn smooth_arm_progress(actor: usize, frame: u64, last: f32, current: f32) -> f32 {
+fn smooth_arm_progress(cell: [i32; 3], frame: u64, last: f32, current: f32) -> f32 {
     let now = Instant::now();
     let initial = if (current - last).abs() > 0.0001 { last } else { current };
     let mut tracks = lock(&ARM_TRACKS);
-    let track = tracks.entry(actor).or_insert_with(|| FloatTrack {
+    let track = tracks.entry(cell).or_insert_with(|| FloatTrack {
         value: initial,
         last_frame: frame,
         last_update: now,
@@ -373,7 +374,12 @@ amml_detour!(pub mod block_actor_render(
             && (-0.05..=1.05).contains(&current)
             && (-0.05..=1.05).contains(&last)
         {
-            let smooth = smooth_arm_progress(actor, frame, last, current);
+            let piston_cell = unsafe {
+                ptr::read_unaligned(
+                    (actor + BLOCK_ACTOR_POSITION_OFFSET) as *const [i32; 3]
+                )
+            };
+            let smooth = smooth_arm_progress(piston_cell, frame, last, current);
             let restore = unsafe {
                 PistonProgressRestore::install(actor, smooth)
             };
