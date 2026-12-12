@@ -18,8 +18,6 @@ const MOD_ID: &str = "@zakii360/pistonmotion";
 
 // Bedrock 26.70.1 class layout, derived from the public BlockActor,
 // VanillaBlockActor and PistonBlockActor declarations.
-const BLOCK_ACTOR_POSITION_OFFSET: usize = 0x08;
-const BLOCK_ACTOR_TYPE_OFFSET: usize = 0x14;
 const PISTON_PROGRESS_OFFSET: usize = 0xFC;
 const PISTON_LAST_PROGRESS_OFFSET: usize = 0x100;
 
@@ -39,11 +37,8 @@ const ARM_TIME_CONSTANT_SECONDS: f32 = 0.030;
 static FRAME_ID: AtomicU64 = AtomicU64::new(0);
 static LAST_PRUNE_FRAME: AtomicU64 = AtomicU64::new(0);
 
-static FRAME_HOOK: DetourGuard = DetourGuard::new("render_level");
-static BLOCK_RENDER_HOOK: DetourGuard = DetourGuard::new("block_actor_render");
-
 static HOOKS: Mutex<Vec<HookHandle>> = Mutex::new(Vec::new());
-static POSITION_TRACKS: LazyLock<Mutex<HashMap<usize, VecTrack>>> =
+static POSITION_TRACKS: LazyLock<Mutex<HashMap<[i32; 3], VecTrack>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static ARM_TRACKS: LazyLock<Mutex<HashMap<usize, FloatTrack>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -110,10 +105,10 @@ fn smoothing_amount(elapsed: f32, time_constant: f32) -> f32 {
     (1.0 - (-dt / time_constant).exp()).clamp(0.0, 1.0)
 }
 
-fn smooth_world_position(actor: usize, frame: u64, target: Vec3) -> Vec3 {
+fn smooth_world_position(cell: [i32; 3], frame: u64, target: Vec3) -> Vec3 {
     let now = Instant::now();
     let mut tracks = lock(&POSITION_TRACKS);
-    let track = tracks.entry(actor).or_insert_with(|| VecTrack {
+    let track = tracks.entry(cell).or_insert_with(|| VecTrack {
         value: target,
         last_frame: frame,
         last_update: now,
@@ -316,7 +311,10 @@ amml_detour!(pub mod block_actor_render(
         return;
     };
 
-    if actor_type == BLOCK_ACTOR_TYPE_MOVING_BLOCK && render_position != 0 {
+    if actor_type == BLOCK_ACTOR_TYPE_MOVING_BLOCK
+        && render_position != 0
+        && world_position != 0
+    {
         let Some(camera_target) = (unsafe {
             camera_target_position(render_context)
         }) else {
@@ -328,6 +326,9 @@ amml_detour!(pub mod block_actor_render(
             return;
         };
 
+        let cell = unsafe {
+            ptr::read_unaligned(world_position as *const [i32; 3])
+        };
         let native_relative = unsafe {
             ptr::read_unaligned(render_position as *const Vec3)
         };
@@ -343,7 +344,7 @@ amml_detour!(pub mod block_actor_render(
         // The dispatcher receives camera-relative coordinates. Filter the world-space
         // position instead, then subtract this frame's camera target again.
         let native_world = native_relative.add(camera_target);
-        let smooth_world = smooth_world_position(actor, frame, native_world);
+        let smooth_world = smooth_world_position(cell, frame, native_world);
         let smooth_relative = smooth_world.sub(camera_target);
 
         original(
