@@ -7,7 +7,7 @@ use std::{
     ptr,
     sync::{
         LazyLock, Mutex, PoisonError,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Instant,
 };
@@ -36,6 +36,10 @@ const POSITION_TIME_CONSTANT_SECONDS: f32 = 0.022;
 const ARM_TIME_CONSTANT_SECONDS: f32 = 0.022;
 
 static FRAME_ID: AtomicU64 = AtomicU64::new(0);
+static SAW_FRAME_RENDER: AtomicBool = AtomicBool::new(false);
+static SAW_MOVING_BLOCK: AtomicBool = AtomicBool::new(false);
+static SAW_PISTON_ARM: AtomicBool = AtomicBool::new(false);
+static LOGGER: std::sync::OnceLock<Logger> = std::sync::OnceLock::new();
 static LAST_PRUNE_FRAME: AtomicU64 = AtomicU64::new(0);
 
 static HOOKS: Mutex<Vec<HookHandle>> = Mutex::new(Vec::new());
@@ -146,6 +150,14 @@ fn smooth_arm_progress(cell: [i32; 3], frame: u64, last: f32, current: f32) -> f
     }
 
     track.value
+}
+
+fn log_first_draw(flag: &AtomicBool, message: &str) {
+    if !flag.swap(true, Ordering::AcqRel) {
+        if let Some(logger) = LOGGER.get() {
+            logger.info(message);
+        }
+    }
 }
 
 fn prune_tracks(frame: u64) {
@@ -285,6 +297,11 @@ amml_detour!(pub mod render_level(
     frame_render_object: usize
 ) -> () |original| {
     let frame = FRAME_ID.fetch_add(1, Ordering::Relaxed) + 1;
+    if !SAW_FRAME_RENDER.swap(true, Ordering::AcqRel) {
+        if let Some(logger) = LOGGER.get() {
+            logger.info("LevelRenderer.renderLevel detour is active.");
+        }
+    }
     prune_tracks(frame);
     original(this, screen_context, frame_render_object);
 });
@@ -320,6 +337,7 @@ amml_detour!(pub mod block_actor_render(
         && render_position != 0
         && world_position != 0
     {
+        log_first_draw(&SAW_MOVING_BLOCK, "Vanilla MovingBlockActor reached; position smoothing is active.");
         let Some(camera_target) = (unsafe {
             camera_target_position(render_context)
         }) else {
@@ -349,6 +367,14 @@ amml_detour!(pub mod block_actor_render(
         // The dispatcher receives camera-relative coordinates. Filter the world-space
         // position instead, then subtract this frame's camera target again.
         let native_world = native_relative.add(camera_target);
+        if !native_world.finite() {
+            original(
+                dispatcher, render_context, render_source, render_component, block,
+                render_position, world_position, render_alpha_layer, forced_material,
+                forced_texture, breaking_amount, render_metadata
+            );
+            return;
+        }
         let smooth_world = smooth_world_position(cell, frame, native_world);
         let smooth_relative = smooth_world.sub(camera_target);
 
@@ -362,6 +388,7 @@ amml_detour!(pub mod block_actor_render(
     }
 
     if actor_type == BLOCK_ACTOR_TYPE_PISTON_ARM {
+        log_first_draw(&SAW_PISTON_ARM, "Vanilla PistonBlockActor reached; arm progress smoothing is active.");
         let current = unsafe {
             ptr::read_unaligned(
                 (actor + PISTON_PROGRESS_OFFSET) as *const f32
@@ -464,6 +491,7 @@ impl AmmlMod for PistonMotionMod {
         *lock(&HOOKS) = installed;
 
         let logger = Logger::new(api, MOD_ID);
+        let _ = LOGGER.set(logger.clone());
         logger.info("PistonMotion renderer hooks installed.");
         logger.info(&format!("Resolved Bedrock layout offsets: BaseActorRenderContext::mImpl={render_context_impl:#x}, BlockActor::mPosition={block_actor_position:#x}, PistonBlockActor progress={PISTON_PROGRESS_OFFSET:#x}/{PISTON_LAST_PROGRESS_OFFSET:#x}."));
         logger.info("Vanilla piston arms and vanilla moving blocks are being rendered with a time-based visual filter.");
