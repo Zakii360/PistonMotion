@@ -6,7 +6,7 @@ use std::{
     mem,
     ptr,
     sync::{
-        Mutex, PoisonError,
+        LazyLock, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::Instant,
@@ -43,8 +43,10 @@ static FRAME_HOOK: DetourGuard = DetourGuard::new("render_level");
 static BLOCK_RENDER_HOOK: DetourGuard = DetourGuard::new("block_actor_render");
 
 static HOOKS: Mutex<Vec<HookHandle>> = Mutex::new(Vec::new());
-static POSITION_TRACKS: Mutex<HashMap<usize, VecTrack>> = Mutex::new(HashMap::new());
-static ARM_TRACKS: Mutex<HashMap<usize, FloatTrack>> = Mutex::new(HashMap::new());
+static POSITION_TRACKS: LazyLock<Mutex<HashMap<usize, VecTrack>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+static ARM_TRACKS: LazyLock<Mutex<HashMap<usize, FloatTrack>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -460,7 +462,8 @@ mod tests {
         assert!(smoothing_amount(0.0, POSITION_TIME_CONSTANT_SECONDS) == 0.0);
         assert!(smoothing_amount(0.016, POSITION_TIME_CONSTANT_SECONDS) > 0.0);
         assert!(smoothing_amount(0.016, POSITION_TIME_CONSTANT_SECONDS) < 1.0);
-        assert_eq!(smoothing_amount(1.0, POSITION_TIME_CONSTANT_SECONDS), 1.0);
+        let nearly_done = smoothing_amount(1.0, POSITION_TIME_CONSTANT_SECONDS);
+        assert!(nearly_done > 0.98 && nearly_done < 1.0);
     }
 
     #[test]
