@@ -1,0 +1,14 @@
+[package]
+name = "pistonmotion-amml"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.98"
+license = "AGPL-3.0"
+publish = false
+
+[lib]
+name = "zakii360_pistonmotion"
+crate-type = ["cdylib"]
+
+[dependencies]
+amml-sdk = { git = "https://github.com/Alaydriem/amml.git", tag = "26.70.1" }
