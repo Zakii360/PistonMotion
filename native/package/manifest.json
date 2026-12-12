@@ -1,7 +1,0 @@
-{
-  "name": "PistonMotion",
-  "entry": "PistonMotion.dll",
-  "version": "0.1.0",
-  "type": "preload-native",
-  "author": "Zakii360"
-}
